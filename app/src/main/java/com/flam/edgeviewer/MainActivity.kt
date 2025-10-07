@@ -12,10 +12,12 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.flam.edgeviewer.gl.GLCameraView
 import java.nio.ByteBuffer
 
 class MainActivity : AppCompatActivity() {
     private lateinit var textureView: TextureView
+    private lateinit var glView: GLCameraView
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private lateinit var cameraManager: CameraManager
@@ -23,11 +25,13 @@ class MainActivity : AppCompatActivity() {
     private var backgroundHandler: Handler? = null
     private var imageReader: ImageReader? = null
     private var applyCanny: Boolean = true
+    private var rgbaBuffer: ByteBuffer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         textureView = findViewById(R.id.textureView)
+        glView = findViewById(R.id.glView)
         cameraManager = getSystemService(CAMERA_SERVICE) as CameraManager
 
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -94,6 +98,7 @@ class MainActivity : AppCompatActivity() {
 
         imageReader?.close()
         imageReader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 2)
+        rgbaBuffer = ByteBuffer.allocateDirect(width * height * 4)
         imageReader?.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             val yPlane = image.planes[0]
@@ -112,7 +117,9 @@ class MainActivity : AppCompatActivity() {
                 tmp.flip()
                 tmp
             }
-            val b64 = NativeBridge.processFrameToBase64(contiguous, width, height, applyCanny)
+            val out = rgbaBuffer ?: ByteBuffer.allocateDirect(width * height * 4).also { rgbaBuffer = it }
+            NativeBridge.processFrameToRgbaInto(contiguous, width, height, applyCanny, out)
+            glView.queueEvent { glView.updateFrame(width, height, out) }
             image.close()
         }, backgroundHandler)
 
