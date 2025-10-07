@@ -28,15 +28,20 @@ function setImageFromDataURI(uri: string) {
   img.src = uri;
 }
 
+function setImageFromPath(path: string) {
+  img.src = path;
+}
+
 loadBtn.onclick = () => {
-  // A tiny gray PNG as a stand-in for a processed frame (replace with sample)
-  const sample = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA8AAAAPCAYAAAA71pVKAAAALUlEQVQokWP8////fwYsgBGMMEQlQEswGqgG0QwGQzEahgE1GkA0GQyGAgB9UQv6u0p5TwAAAABJRU5ErkJggg==';
-  setImageFromDataURI(sample);
-  input.value = sample;
+  setImageFromPath('./sample.png');
+  input.value = '';
 };
 
 applyBtn.onclick = () => {
   if (input.value.trim()) setImageFromDataURI(input.value.trim());
 };
+
+// Load sample by default on first load
+setImageFromPath('./sample.png');
 
 requestAnimationFrame(updateStats);

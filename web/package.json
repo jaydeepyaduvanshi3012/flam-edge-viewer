@@ -1,0 +1,12 @@
+{
+  "name": "flam-edge-viewer-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc",
+    "clean": "powershell -NoProfile -Command \"Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue\""
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0"
+  }
+}
