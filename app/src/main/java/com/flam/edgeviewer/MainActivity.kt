@@ -2,14 +2,17 @@ package com.flam.edgeviewer
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.*
+import android.media.ImageReader
 import android.os.*
 import android.view.*
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.nio.ByteBuffer
 
 class MainActivity : AppCompatActivity() {
     private lateinit var textureView: TextureView
@@ -18,6 +21,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cameraManager: CameraManager
     private var backgroundThread: HandlerThread? = null
     private var backgroundHandler: Handler? = null
+    private var imageReader: ImageReader? = null
+    private var applyCanny: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -26,9 +31,7 @@ class MainActivity : AppCompatActivity() {
         cameraManager = getSystemService(CAMERA_SERVICE) as CameraManager
 
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                startCamera()
-            }
+            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) { startCamera() }
             override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean { closeCamera(); return true }
             override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
@@ -54,9 +57,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopBackgroundThread() {
         backgroundThread?.quitSafely()
-        try {
-            backgroundThread?.join()
-        } catch (_: InterruptedException) {}
+        try { backgroundThread?.join() } catch (_: InterruptedException) {}
         backgroundThread = null
         backgroundHandler = null
     }
@@ -74,15 +75,10 @@ class MainActivity : AppCompatActivity() {
             } ?: cameraManager.cameraIdList.first()
 
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
-                override fun onOpened(device: CameraDevice) {
-                    cameraDevice = device
-                    createPreviewSession()
-                }
+                override fun onOpened(device: CameraDevice) { cameraDevice = device; createPreviewSession() }
                 override fun onDisconnected(device: CameraDevice) { device.close(); cameraDevice = null }
                 override fun onError(device: CameraDevice, error: Int) { device.close(); cameraDevice = null }
             }, backgroundHandler)
-        } catch (e: SecurityException) {
-            Toast.makeText(this, "Camera permission denied", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Failed to open camera: ${e.message}", Toast.LENGTH_SHORT).show()
         }
@@ -91,30 +87,54 @@ class MainActivity : AppCompatActivity() {
     private fun createPreviewSession() {
         val device = cameraDevice ?: return
         val texture = textureView.surfaceTexture ?: return
-        texture.setDefaultBufferSize(textureView.width, textureView.height)
+        val width = textureView.width.coerceAtLeast(640)
+        val height = textureView.height.coerceAtLeast(480)
+        texture.setDefaultBufferSize(width, height)
         val surface = Surface(texture)
+
+        imageReader?.close()
+        imageReader = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 2)
+        imageReader?.setOnImageAvailableListener({ reader ->
+            val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+            val yPlane = image.planes[0]
+            val yBuffer: ByteBuffer = yPlane.buffer
+            val rowStride = yPlane.rowStride
+            val contiguous = if (rowStride == width) {
+                yBuffer
+            } else {
+                val tmp = ByteBuffer.allocateDirect(width * height)
+                val src = ByteArray(rowStride)
+                for (r in 0 until height) {
+                    yBuffer.position(r * rowStride)
+                    yBuffer.get(src, 0, rowStride)
+                    tmp.put(src, 0, width)
+                }
+                tmp.flip()
+                tmp
+            }
+            val b64 = NativeBridge.processFrameToBase64(contiguous, width, height, applyCanny)
+            image.close()
+        }, backgroundHandler)
 
         try {
             val requestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(surface)
+                addTarget(imageReader!!.surface)
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             }
-            device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+            device.createCaptureSession(listOf(surface, imageReader!!.surface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     if (cameraDevice == null) return
                     captureSession = session
-                    try {
-                        session.setRepeatingRequest(requestBuilder.build(), null, backgroundHandler)
-                    } catch (_: CameraAccessException) {}
+                    try { session.setRepeatingRequest(requestBuilder.build(), null, backgroundHandler) } catch (_: CameraAccessException) {}
                 }
-                override fun onConfigureFailed(session: CameraCaptureSession) {
-                    Toast.makeText(this@MainActivity, "Preview config failed", Toast.LENGTH_SHORT).show()
-                }
+                override fun onConfigureFailed(session: CameraCaptureSession) { Toast.makeText(this@MainActivity, "Preview config failed", Toast.LENGTH_SHORT).show() }
             }, backgroundHandler)
         } catch (_: CameraAccessException) {}
     }
 
     private fun closeCamera() {
+        imageReader?.close(); imageReader = null
         captureSession?.close(); captureSession = null
         cameraDevice?.close(); cameraDevice = null
     }
